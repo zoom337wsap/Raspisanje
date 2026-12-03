@@ -9,10 +9,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.7" }
-      - run: unzip -q RaspisanieWidget.zip
+      - run: unzip -q RaspisanieWidget1.zip
       - run: gradle assembleDebug
-        working-directory: RaspisanieWidget
+        working-directory: RaspisanieWidget1
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: RaspisanieWidget/app/build/outputs/apk/debug/*.apk
+          path: RaspisanieWidget1/app/build/outputs/apk/debug/*.apk
