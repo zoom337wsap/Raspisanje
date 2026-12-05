@@ -1,18 +1,95 @@
-name: Build APK
-on: [push, workflow_dispatch]
+name: Auto-Build PulseGram APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Тип сборки (debug быстрее, release оптимизирован)'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+
 jobs:
-  build:
+  build-pulsegram:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.7" }
-      - run: unzip -q RaspisanieWidget.zip
-      - run: gradle assembleDebug
-        working-directory: RaspisanieWidget
-      - uses: actions/upload-artifact@v4
+      - name: 1. Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 2. Auto-Unpack PulseGram ZIP Archive
+        run: |
+          shopt -s nullglob
+          ZIPS=(*.zip)
+          if [ ${#ZIPS[@]} -gt 0 ]; then
+            echo "Найден архив: ${ZIPS[0]} — распаковываю..."
+            unzip -o "${ZIPS[0]}" -d .
+          else
+            echo "ZIP-архив в корне не найден, использую уже распакованные файлы."
+          fi
+
+      - name: 3. Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          name: apk
-          path: RaspisanieWidget/app/build/outputs/apk/debug/*.apk
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: 4. Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: 5. Clone Official Telegram Android Source
+        run: |
+          rm -rf telegram-src
+          git clone --depth 1 --recursive https://github.com/DrKLO/Telegram.git telegram-src
+
+      - name: 6. Apply PulseGram Mod Patches
+        run: |
+          python3 scripts/apply_pulsegram.py telegram-src
+
+      - name: 7. Generate Signing Keystore (Auto)
+        working-directory: telegram-src
+        run: |
+          mkdir -p TMessagesProj/config
+          keytool -genkeypair -v \
+            -keystore TMessagesProj/config/release.keystore \
+            -alias pulsegram \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass pulsegram123 -keypass pulsegram123 \
+            -dname "CN=PulseGram, OU=Mod, O=PulseGram, L=Net, S=Net, C=US"
+          cat <<EOF >> gradle.properties
+          RELEASE_STORE_FILE=config/release.keystore
+          RELEASE_STORE_PASSWORD=pulsegram123
+          RELEASE_KEY_ALIAS=pulsegram
+          RELEASE_KEY_PASSWORD=pulsegram123
+          EOF
+
+      - name: 8. Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('telegram-src/**/*.gradle*') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: 9. Compile PulseGram APK
+        working-directory: telegram-src
+        run: |
+          chmod +x gradlew
+          if [ "${{ github.event.inputs.build_type }}" = "debug" ]; then
+            ./gradlew assembleAfatDebug --no-daemon --stacktrace
+          else
+            ./gradlew assembleAfatRelease --no-daemon --stacktrace
+          fi
+
+      - name: 10. Upload Ready PulseGram APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseGram-APK
+          path: telegram-src/TMessagesProj/build/outputs/apk/afat/**/*.apk
